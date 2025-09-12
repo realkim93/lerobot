@@ -26,3 +26,6 @@ class SO101LeaderConfig(TeleoperatorConfig):
     port: str
 
     use_degrees: bool = False
+    # Allow running with mixed firmware versions across motors (not recommended).
+    # When False (default), a strict check enforces identical firmware on all motors.
+    allow_mixed_firmware: bool = False

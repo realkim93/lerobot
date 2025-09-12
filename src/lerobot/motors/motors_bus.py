@@ -21,6 +21,7 @@
 
 import abc
 import logging
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
@@ -1087,9 +1088,42 @@ class MotorsBus(abc.ABC):
         addr, length = get_address(self.model_ctrl_table, model, data_name)
 
         err_msg = f"Failed to sync read '{data_name}' on {ids=} after {num_retry + 1} tries."
-        ids_values, _ = self._sync_read(
-            addr, length, ids, num_retry=num_retry, raise_on_error=True, err_msg=err_msg
-        )
+        try:
+            ids_values, _ = self._sync_read(
+                addr, length, ids, num_retry=num_retry, raise_on_error=True, err_msg=err_msg
+            )
+        except ConnectionError as e:
+            # Fallback: some firmware/protocol combinations may not reliably support sync read.
+            # In that case, read sequentially to keep the operation robust (slower but reliable).
+            now = time.monotonic()
+            last = getattr(self, "_last_sync_read_warn", 0.0)
+            if now - last > 5.0:
+                logger.warning(
+                    "Sync read failed for '%s' (%s). Falling back to sequential reads.",
+                    data_name,
+                    str(e).strip(),
+                )
+                self._last_sync_read_warn = now
+            ids_values = {}
+            for name, id_ in zip(names, ids, strict=False):
+                value, comm, error = self._read(
+                    addr, length, id_, num_retry=num_retry, raise_on_error=False, err_msg=err_msg
+                )
+                if not self._is_comm_success(comm):
+                    raise ConnectionError(f"{err_msg} {self.packet_handler.getTxRxResult(comm)}")
+                if self._is_error(error):
+                    # Rate-limit error logging as well to avoid flooding interactive UIs
+                    now = time.monotonic()
+                    last = getattr(self, "_last_seq_read_warn", 0.0)
+                    if now - last > 5.0:
+                        logger.warning(
+                            "Sequential read for '%s' on id=%s returned status error: %s",
+                            data_name,
+                            id_,
+                            self.packet_handler.getRxPacketError(error),
+                        )
+                        self._last_seq_read_warn = now
+                ids_values[id_] = value
 
         ids_values = self._decode_sign(data_name, ids_values)
 

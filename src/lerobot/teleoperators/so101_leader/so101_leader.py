@@ -53,6 +53,7 @@ class SO101Leader(Teleoperator):
                 "gripper": Motor(6, "sts3215", MotorNormMode.RANGE_0_100),
             },
             calibration=self.calibration,
+            allow_mixed_firmware=self.config.allow_mixed_firmware,
         )
 
     @property

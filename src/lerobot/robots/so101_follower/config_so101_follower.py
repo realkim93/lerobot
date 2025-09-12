@@ -29,6 +29,10 @@ class SO101FollowerConfig(RobotConfig):
 
     disable_torque_on_disconnect: bool = True
 
+    # Allow running with mixed firmware versions across motors (not recommended).
+    # When False (default), a strict check enforces identical firmware on all motors.
+    allow_mixed_firmware: bool = False
+
     # `max_relative_target` limits the magnitude of the relative positional target vector for safety purposes.
     # Set this to a positive scalar to have the same value for all motors, or a dictionary that maps motor
     # names to the max_relative_target value for that motor.

@@ -119,9 +119,11 @@ class FeetechMotorsBus(MotorsBus):
         motors: dict[str, Motor],
         calibration: dict[str, MotorCalibration] | None = None,
         protocol_version: int = DEFAULT_PROTOCOL_VERSION,
+        allow_mixed_firmware: bool = False,
     ):
         super().__init__(port, motors, calibration)
         self.protocol_version = protocol_version
+        self.allow_mixed_firmware = allow_mixed_firmware
         self._assert_same_protocol()
         import scservo_sdk as scs
 
@@ -165,7 +167,20 @@ class FeetechMotorsBus(MotorsBus):
 
     def _handshake(self) -> None:
         self._assert_motors_exist()
-        self._assert_same_firmware()
+        if not self.allow_mixed_firmware:
+            self._assert_same_firmware()
+        else:
+            # Log firmware map for visibility when bypassing strict check
+            try:
+                versions = self._read_firmware_version(self.ids, raise_on_error=False)
+                if versions:
+                    logger.warning(
+                        "Bypassing strict firmware check (allow_mixed_firmware=True). Versions: %s",
+                        pformat(versions),
+                    )
+            except Exception:
+                # Non-fatal: continue without logging if reading failed
+                pass
 
     def _find_single_motor(self, motor: str, initial_baudrate: int | None = None) -> tuple[int, int]:
         if self.protocol_version == 0:
@@ -289,7 +304,19 @@ class FeetechMotorsBus(MotorsBus):
         for motor, pos in positions.items():
             model = self._get_motor_model(motor)
             max_res = self.model_resolution_table[model] - 1
-            half_turn_homings[motor] = pos - int(max_res / 2)
+            # Mask to encoder resolution (e.g. 12 bits → 0..4095) in case upper bits are set
+            pos = int(pos) & max_res
+            # Use exact half-rotation pivot (e.g. 4096/2 = 2048) to stay within valid range
+            pivot = (max_res + 1) // 2
+            offset = pos - pivot
+            # Clamp to sign-magnitude range for Homing_Offset (e.g. 11-bit magnitude → [-2047, 2047])
+            sign_bit = self.model_encoding_table.get(model, {}).get("Homing_Offset", 11)
+            max_magnitude = (1 << sign_bit) - 1
+            if offset > max_magnitude:
+                offset = max_magnitude
+            elif offset < -max_magnitude:
+                offset = -max_magnitude
+            half_turn_homings[motor] = offset
 
         return half_turn_homings
 
